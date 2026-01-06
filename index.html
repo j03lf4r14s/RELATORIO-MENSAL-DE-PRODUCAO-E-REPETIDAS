@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Análise de Repetidas e Produção por Técnico</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+<style>
+body { font-family: Arial, sans-serif; background: #f4f6f8; margin: 20px; }
+h1,h2 { color: #2c3e50; }
+input { margin-bottom: 20px; }
+.card { background: #fff; padding: 15px; margin-bottom: 20px; border-left: 5px solid #2c3e50; }
+table { width: 100%; border-collapse: collapse; background: #fff; margin-bottom: 40px; }
+th, td { border: 1px solid #ddd; padding: 8px; font-size: 13px; }
+th { background: #2c3e50; color: #fff; }
+.tr-tecnico { background: #ecf0f1; }
+.tr-tecnico td { font-size: 16px; font-weight: bold; padding: 12px; }
+.tr-cliente { background: #f8f9fa; }
+.tr-cliente td { font-size: 15px; font-weight: bold; }
+.tr-separador td { border: none; height: 15px; background: transparent; }
+.tr-ranking-ouro { background: #fff3cd; font-weight: bold; }
+.tr-ranking-prata { background: #e2e3e5; }
+.tr-ranking-bronze { background: #f8d7da; }
+</style>
+</head>
+<body>
+
+<h1>📊 Análise de Repetidas e Produção</h1>
+
+<input type="file" id="fileInput" accept=".xls,.xlsx">
+
+<div class="card" id="resumo"></div>
+
+<h2>🔁 Repetidas (Geral)</h2>
+<table id="tabelaRepetidas"></table>
+
+<h2>👨‍🔧 Produção por Técnico</h2>
+<table id="tabelaTecnicos"></table>
+
+<h2>📌 Repetidas por Técnico (Detalhado)</h2>
+<table id="tabelaRepetidasPorTecnico"></table>
+
+<h2>👤 Clientes com Repetidas e Motivos</h2>
+<table id="tabelaClientesRepetidas"></table>
+
+<h2>📊 Ranking Automático de Técnicos</h2>
+<table id="tabelaRankingTecnicos"></table>
+
+<h2>📊 Influência na Produção por Técnico</h2>
+<table id="tabelaInfluenciaTecnicos"></table>
+
+<script>
+// 🔒 Colaboradores ignorados
+const COLABORADORES_IGNORADOS = [
+    "JOEL FARIAS DA SILVA",
+    "SHAYRA BARBOZA MATOS DE SOUZA",
+    "RENATO CARVALHO LACERDA SANTOS",
+    "CRISTIANE ALMEIDA",
+    "MAYARA SABIO DA CRUZ",
+    "WILLIAM TOZETTO",
+    "STHEFANY JASTRSEMBSKIS",
+    "ANA JULIA DE SOUZA SILVA",
+    "KAUE GUILHERME GOMES DE SÁ",
+    "RAFAEL DA SILVA BARBARA",
+    "YNGRID VITORIA DO NASCIMENTO",
+    "ANDRE DE OLIVEIRA",
+    "KEIZY REGINA ALMEIDA PAVRET",
+    "PEDRO HENRIQUE DA SILVA RAMOS",
+    "THIAGO VITURINO DA SILVA"
+];
+
+function colaboradorIgnorado(nome) {
+    if (!nome) return true;
+    return COLABORADORES_IGNORADOS.includes(nome.trim().toUpperCase());
+}
+
+function formatarDataExcel(valor) {
+    if (!valor) return "";
+    if (typeof valor === "number") {
+        const data = new Date(Math.round((valor - 25569) * 86400 * 1000));
+        return data.toLocaleString("pt-BR");
+    }
+    return valor;
+}
+
+document.getElementById("fileInput").addEventListener("change", lerArquivo);
+
+function lerArquivo(e) {
+    const reader = new FileReader();
+    reader.onload = function(evt) {
+        const data = new Uint8Array(evt.target.result);
+        const wb = XLSX.read(data, { type: "array" });
+        const sheet = wb.Sheets[wb.SheetNames[0]];
+        const dados = XLSX.utils.sheet_to_json(sheet);
+        processarDados(dados);
+    };
+    reader.readAsArrayBuffer(e.target.files[0]);
+}
+
+function classificarProblema(l) {
+    const t = `${l["Tipo"]} ${l["Assunto"]} ${l["Diagnóstico"]}`.toUpperCase();
+    if (t.includes("SEM CONEX")) return "SEM CONEXÃO";
+    if (t.includes("OSCILA")) return "OSCILAÇÃO";
+    if (t.includes("INSTALA")) return "INSTALAÇÃO";
+    return "OUTRO";
+}
+
+function processarDados(dados) {
+    const clientes = {};
+    const tecnicos = {};
+    const repetidas = [];
+    const contagemTipos = { "SEM CONEXÃO": 0, "OSCILAÇÃO": 0, "INSTALAÇÃO": 0, "OUTRO": 0 };
+
+    dados.forEach(l => {
+        const tecnico = l["Colaborador"];
+        if (colaboradorIgnorado(tecnico)) return;
+
+        const cliente = l["Cliente"];
+        const data = new Date(formatarDataExcel(l["Abertura"]));
+        const problema = classificarProblema(l);
+
+        contagemTipos[problema] = (contagemTipos[problema] || 0) + 1;
+
+        if (!clientes[cliente]) clientes[cliente] = [];
+        clientes[cliente].push({ cliente, tecnico, data, problema, abertura: l["Abertura"] });
+
+        if (!tecnicos[tecnico]) tecnicos[tecnico] = { total: 0, repetidas: 0, clientes: new Set() };
+        tecnicos[tecnico].total++;
+        tecnicos[tecnico].clientes.add(cliente);
+    });
+
+    Object.keys(clientes).forEach(c => {
+        const a = clientes[c].sort((x, y) => x.data - y.data);
+        for (let i = 1; i < a.length; i++) {
+            const ant = a[i - 1];
+            const atu = a[i];
+
+            const ehRepetida =
+                (ant.problema === "SEM CONEXÃO" && atu.problema === "SEM CONEXÃO") ||
+                (ant.problema === "OSCILAÇÃO" && atu.problema === "OSCILAÇÃO") ||
+                (ant.problema === "INSTALAÇÃO" && atu.problema === "SEM CONEXÃO");
+
+            if (ehRepetida) {
+                tecnicos[ant.tecnico].repetidas++;
+                repetidas.push({
+                    cliente: c,
+                    tecnico: ant.tecnico,
+                    problema: ant.problema,
+                    primeiraVisita: formatarDataExcel(ant.abertura),
+                    segundaVisita: formatarDataExcel(atu.abertura)
+                });
+            }
+        }
+    });
+
+    const totalAtendimentos = dados.length;
+    const totalRepetidas = repetidas.length;
+
+    document.getElementById("resumo").innerHTML =
+        `<b>Total de atendimentos analisados:</b> ${totalAtendimentos}<br>
+         <b>Total de repetidas:</b> ${totalRepetidas}<br>
+         <b>Detalhamento por tipo de atendimento:</b><br>
+         - Sem Conexão: ${contagemTipos["SEM CONEXÃO"]}<br>
+         - Oscilação: ${contagemTipos["OSCILAÇÃO"]}<br>
+         - Instalação: ${contagemTipos["INSTALAÇÃO"]}<br>
+         - Outros: ${contagemTipos["OUTRO"]}`;
+
+    gerarTabelaRepetidas(repetidas);
+    gerarTabelaTecnicos(tecnicos);
+    gerarTabelaRepetidasPorTecnico(repetidas);
+    gerarTabelaClientesRepetidas(repetidas);
+    gerarRankingTecnicos(tecnicos);
+    gerarInfluenciaTecnicos(tecnicos, totalAtendimentos, totalRepetidas);
+}
+
+// 🔁 Repetidas geral
+function gerarTabelaRepetidas(lista) {
+    let h = `<tr><th>Cliente</th><th>Técnico</th><th>Problema</th><th>1ª Visita</th><th>2ª Visita</th></tr>`;
+    lista.forEach(r => {
+        h += `<tr><td>${r.cliente}</td><td>${r.tecnico}</td><td>${r.problema}</td><td>${r.primeiraVisita}</td><td>${r.segundaVisita}</td></tr>`;
+    });
+    document.getElementById("tabelaRepetidas").innerHTML = h;
+}
+
+// Produção por técnico
+function gerarTabelaTecnicos(t) {
+    let h = `<tr><th>Técnico</th><th>Total</th><th>Clientes</th><th>Repetidas</th></tr>`;
+    Object.keys(t).forEach(k => {
+        h += `<tr><td>${k}</td><td>${t[k].total}</td><td>${t[k].clientes.size}</td><td>${t[k].repetidas}</td></tr>`;
+    });
+    document.getElementById("tabelaTecnicos").innerHTML = h;
+}
+
+// Repetidas detalhadas por técnico
+function gerarTabelaRepetidasPorTecnico(lista) {
+    const g = {};
+    lista.forEach(r => {
+        if (!g[r.tecnico]) g[r.tecnico] = [];
+        g[r.tecnico].push(r);
+    });
+
+    let h = `<tr><th>Cliente</th><th>Problema</th><th>1ª Visita</th><th>2ª Visita</th></tr>`;
+
+    Object.keys(g).forEach(t => {
+        h += `<tr class="tr-tecnico"><td colspan="4">👨‍🔧 Técnico: ${t}</td></tr>`;
+        g[t].forEach(r => {
+            h += `<tr><td>${r.cliente}</td><td>${r.problema}</td><td>${r.primeiraVisita}</td><td>${r.segundaVisita}</td></tr>`;
+        });
+        h += `<tr class="tr-separador"><td colspan="4"></td></tr>`;
+    });
+
+    document.getElementById("tabelaRepetidasPorTecnico").innerHTML = h;
+}
+
+// Clientes com repetidas e motivos
+function gerarTabelaClientesRepetidas(lista) {
+    const c = {};
+    lista.forEach(r => {
+        if (!c[r.cliente]) c[r.cliente] = { total: 0, motivos: new Set(), eventos: [] };
+        c[r.cliente].total++;
+        c[r.cliente].motivos.add(r.problema);
+        c[r.cliente].eventos.push(r);
+    });
+
+    let h = `<tr><th>Cliente</th><th>Total</th><th>Motivos</th><th>Detalhes</th></tr>`;
+
+    Object.keys(c).forEach(cli => {
+        const x = c[cli];
+        h += `<tr class="tr-cliente"><td>${cli}</td><td>${x.total}</td><td>${[...x.motivos].join(", ")}</td><td></td></tr>`;
+        x.eventos.forEach(e => {
+            h += `<tr><td colspan="2"></td><td>${e.problema}</td><td>Técnico: <b>${e.tecnico}</b><br>1ª: ${e.primeiraVisita}<br>2ª: ${e.segundaVisita}</td></tr>`;
+        });
+        h += `<tr class="tr-separador"><td colspan="4"></td></tr>`;
+    });
+
+    document.getElementById("tabelaClientesRepetidas").innerHTML = h;
+}
+
+// Ranking técnicos
+function gerarRankingTecnicos(tecnicos) {
+    const lista = Object.keys(tecnicos).map(nome => ({
+        tecnico: nome,
+        total: tecnicos[nome].total,
+        repetidas: tecnicos[nome].repetidas,
+        clientes: tecnicos[nome].clientes.size
+    }));
+
+    lista.sort((a, b) => {
+        if (a.repetidas !== b.repetidas) return a.repetidas - b.repetidas;
+        return b.total - a.total;
+    });
+
+    let html = `<tr>
+        <th>Posição</th>
+        <th>Técnico</th>
+        <th>Total Ordens</th>
+        <th>Clientes</th>
+        <th>Repetidas</th>
+        <th>% Repetidas / Total</th>
+    </tr>`;
+
+    lista.forEach((t, index) => {
+        const percentual = t.total > 0 ? ((t.repetidas / t.total) * 100).toFixed(1) + "%" : "0%";
+        let classe = "";
+        if (index === 0) classe = "tr-ranking-ouro";
+        if (index === 1) classe = "tr-ranking-prata";
+        if (index === 2) classe = "tr-ranking-bronze";
+
+        html += `<tr class="${classe}">
+                    <td>${index + 1}º</td>
+                    <td>${t.tecnico}</td>
+                    <td>${t.total}</td>
+                    <td>${t.clientes}</td>
+                    <td>${t.repetidas}</td>
+                    <td>${percentual}</td>
+                 </tr>`;
+    });
+
+    document.getElementById("tabelaRankingTecnicos").innerHTML = html;
+}
+
+// Influência na produção
+function gerarInfluenciaTecnicos(tecnicos, totalGeral, totalRepetidas) {
+    let html = `<tr>
+        <th>Técnico</th>
+        <th>Total Ordens</th>
+        <th>Total Repetidas</th>
+        <th>% de Influência na Produção</th>
+        <th>% de Repetidas no Total</th>
+    </tr>`;
+
+    Object.keys(tecnicos).forEach(t => {
+        const totalTec = tecnicos[t].total;
+        const repTec = tecnicos[t].repetidas;
+
+        const percInfluencia = ((totalTec / totalGeral) * 100).toFixed(1) + "%";
+        const percRepetidas = totalRepetidas > 0 ? ((repTec / totalRepetidas) * 100).toFixed(1) + "%" : "0%";
+
+        html += `<tr>
+                    <td>${t}</td>
+                    <td>${totalTec}</td>
+                    <td>${repTec}</td>
+                    <td>${percInfluencia}</td>
+                    <td>${percRepetidas}</td>
+                 </tr>`;
+    });
+
+    html += `<tr style="font-weight:bold; background:#d1ecf1;">
+                <td>Total Geral</td>
+                <td>${totalGeral}</td>
+                <td>${totalRepetidas}</td>
+                <td>100%</td>
+                <td>100%</td>
+             </tr>`;
+
+    document.getElementById("tabelaInfluenciaTecnicos").innerHTML = html;
+}
+</script>
+
+</body>
+</html>
